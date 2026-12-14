@@ -1,0 +1,234 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies and build web app
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Set up Capacitor Android project
+        run: |
+          npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.stillframe.tv",
+            "appName": "Stillframe",
+            "webDir": "dist",
+            "bundledWebRuntime": false,
+            "server": {
+              "hostname": "stillframe.local",
+              "androidScheme": "https"
+            }
+          }
+          EOF
+          rm -rf android
+          npx cap add android
+
+      - name: Add Android TV DreamService (system screensaver) and manifest config
+        run: |
+          mkdir -p android/app/src/main/res/xml
+          mkdir -p android/app/src/main/java/com/stillframe/tv
+
+          cat <<'EOF' > android/app/src/main/res/xml/dream_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <dream xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.stillframe.tv/.MainActivity" />
+          EOF
+
+          cat <<'EOF' > android/app/src/main/java/com/stillframe/tv/StillframeDreamService.java
+          package com.stillframe.tv;
+
+          import android.annotation.SuppressLint;
+          import android.graphics.Color;
+          import android.service.dreams.DreamService;
+          import android.webkit.MimeTypeMap;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+
+          public class StillframeDreamService extends DreamService {
+              private static final String HOST = "stillframe.local";
+              private WebView webView;
+
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override
+              public void onAttachedToWindow() {
+                  super.onAttachedToWindow();
+                  setInteractive(false);
+                  setFullscreen(true);
+                  setScreenBright(true);
+
+                  webView = new WebView(this);
+                  webView.setBackgroundColor(Color.BLACK);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                          if (!HOST.equals(request.getUrl().getHost())) {
+                              return super.shouldInterceptRequest(view, request);
+                          }
+                          String path = request.getUrl().getPath();
+                          if (path == null || path.isEmpty() || "/".equals(path)) {
+                              path = "/index.html";
+                          }
+                          String assetPath = "public" + path;
+                          try {
+                              InputStream stream = getAssets().open(assetPath);
+                              return new WebResourceResponse(getMimeType(path), "UTF-8", stream);
+                          } catch (IOException e) {
+                              if (!path.contains(".")) {
+                                  try {
+                                      InputStream fallback = getAssets().open("public/index.html");
+                                      return new WebResourceResponse("text/html", "UTF-8", fallback);
+                                  } catch (IOException ignored) {
+                                  }
+                              }
+                              return null;
+                          }
+                      }
+                  });
+
+                  setContentView(webView);
+                  webView.loadUrl("https://" + HOST + "/index.html?screensaver=1");
+              }
+
+              private String getMimeType(String path) {
+                  String ext = MimeTypeMap.getFileExtensionFromUrl(path);
+                  if (ext != null && !ext.isEmpty()) {
+                      String lower = ext.toLowerCase();
+                      if ("js".equals(lower) || "mjs".equals(lower)) return "application/javascript";
+                      if ("css".equals(lower)) return "text/css";
+                      if ("svg".equals(lower)) return "image/svg+xml";
+                      if ("json".equals(lower)) return "application/json";
+                      if ("jpg".equals(lower) || "jpeg".equals(lower)) return "image/jpeg";
+                      if ("png".equals(lower)) return "image/png";
+                      if ("webp".equals(lower)) return "image/webp";
+                      String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(lower);
+                      if (guessed != null) return guessed;
+                  }
+                  if (path.endsWith(".html")) return "text/html";
+                  return "application/octet-stream";
+              }
+
+              @Override
+              public void onDreamingStarted() {
+                  super.onDreamingStarted();
+                  if (webView != null) {
+                      webView.onResume();
+                  }
+              }
+
+              @Override
+              public void onDreamingStopped() {
+                  if (webView != null) {
+                      webView.onPause();
+                  }
+                  super.onDreamingStopped();
+              }
+
+              @Override
+              public void onDetachedFromWindow() {
+                  if (webView != null) {
+                      webView.stopLoading();
+                      webView.destroy();
+                      webView = null;
+                  }
+                  super.onDetachedFromWindow();
+              }
+          }
+          EOF
+
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          text = path.read_text(encoding="utf-8")
+
+          if "android.software.leanback" not in text:
+              features = (
+                  '    <uses-feature android:name="android.software.leanback" android:required="false" />\n'
+                  '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n'
+                  '    <application'
+              )
+              text = text.replace("    <application", features, 1)
+
+          if 'android:screenOrientation="landscape"' not in text:
+              text = text.replace(
+                  'android:name=".MainActivity"',
+                  'android:name=".MainActivity"\n            android:screenOrientation="landscape"',
+                  1,
+              )
+
+          if "android.intent.category.LEANBACK_LAUNCHER" not in text:
+              text = text.replace(
+                  '<category android:name="android.intent.category.LAUNCHER" />',
+                  '<category android:name="android.intent.category.LAUNCHER" />\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />',
+                  1,
+              )
+
+          if "StillframeDreamService" not in text:
+              service_block = (
+                  '        <service\n'
+                  '            android:name=".StillframeDreamService"\n'
+                  '            android:exported="true"\n'
+                  '            android:label="@string/app_name"\n'
+                  '            android:permission="android.permission.BIND_DREAM_SERVICE">\n'
+                  '            <intent-filter>\n'
+                  '                <action android:name="android.service.dreams.DreamService" />\n'
+                  '                <category android:name="android.intent.category.DEFAULT" />\n'
+                  '            </intent-filter>\n'
+                  '            <meta-data\n'
+                  '                android:name="android.service.dream"\n'
+                  '                android:resource="@xml/dream_info" />\n'
+                  '        </service>\n'
+                  '    </application>'
+              )
+              text = text.replace("    </application>", service_block, 1)
+
+          path.write_text(text, encoding="utf-8")
+          EOF
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stillframe-tv-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

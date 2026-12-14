@@ -1,0 +1,6 @@
+{
+  "name": "CineWall for Projectivy",
+  "description": "Dynamic fine-art cinematic wallpaper plugin & live background feed generator for Projectivy Launcher, featuring trending movies, TV series, backdrops, and Android TV preview simulator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
