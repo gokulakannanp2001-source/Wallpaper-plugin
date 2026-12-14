@@ -33,12 +33,12 @@ jobs:
           npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           cat <<'EOF' > capacitor.config.json
           {
-            "appId": "com.stillframe.tv",
-            "appName": "Stillframe",
+            "appId": "com.cinewall.tv",
+            "appName": "CineWall",
             "webDir": "dist",
             "bundledWebRuntime": false,
             "server": {
-              "hostname": "stillframe.local",
+              "hostname": "cinewall.local",
               "androidScheme": "https"
             }
           }
@@ -49,16 +49,16 @@ jobs:
       - name: Add Android TV DreamService (system screensaver) and manifest config
         run: |
           mkdir -p android/app/src/main/res/xml
-          mkdir -p android/app/src/main/java/com/stillframe/tv
+          mkdir -p android/app/src/main/java/com/cinewall/tv
 
           cat <<'EOF' > android/app/src/main/res/xml/dream_info.xml
           <?xml version="1.0" encoding="utf-8"?>
           <dream xmlns:android="http://schemas.android.com/apk/res/android"
-              android:settingsActivity="com.stillframe.tv/.MainActivity" />
+              android:settingsActivity="com.cinewall.tv/.MainActivity" />
           EOF
 
-          cat <<'EOF' > android/app/src/main/java/com/stillframe/tv/StillframeDreamService.java
-          package com.stillframe.tv;
+          cat <<'EOF' > android/app/src/main/java/com/cinewall/tv/CineWallDreamService.java
+          package com.cinewall.tv;
 
           import android.annotation.SuppressLint;
           import android.graphics.Color;
@@ -73,8 +73,8 @@ jobs:
           import java.io.IOException;
           import java.io.InputStream;
 
-          public class StillframeDreamService extends DreamService {
-              private static final String HOST = "stillframe.local";
+          public class CineWallDreamService extends DreamService {
+              private static final String HOST = "cinewall.local";
               private WebView webView;
 
               @SuppressLint("SetJavaScriptEnabled")
@@ -199,10 +199,10 @@ jobs:
                   1,
               )
 
-          if "StillframeDreamService" not in text:
+          if "CineWallDreamService" not in text:
               service_block = (
                   '        <service\n'
-                  '            android:name=".StillframeDreamService"\n'
+                  '            android:name=".CineWallDreamService"\n'
                   '            android:exported="true"\n'
                   '            android:label="@string/app_name"\n'
                   '            android:permission="android.permission.BIND_DREAM_SERVICE">\n'
@@ -230,5 +230,5 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: stillframe-tv-apk
+          name: cinewall-tv-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
